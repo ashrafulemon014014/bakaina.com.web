@@ -101,13 +101,22 @@
   if (SITE.whatsapp) W.whatsapp = SITE.whatsapp;
   if (SITE.email) W.email = SITE.email;
   if (SITE.social) S.social = Object.assign({}, S.social || {}, SITE.social);
+  var LAND = (catCache && catCache.landing) || {};
   if (W.appsScriptUrl && window.fetch) {
     fetch(W.appsScriptUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'getProducts' }) })
       .then(function (r) { return r.json(); })
       .then(function (res) {
         if (!res || !res.ok || !Array.isArray(res.products)) return;
-        var fresh = JSON.stringify([res.products, res.site || {}]), old = catCache ? JSON.stringify([catCache.items, catCache.site || {}]) : null;
-        ls.set(CAT_KEY, { at: Date.now(), items: res.products, site: res.site || {} });
+        var fresh = JSON.stringify([res.products, res.site || {}, res.landing || {}]), old = catCache ? JSON.stringify([catCache.items, catCache.site || {}, catCache.landing || {}]) : null;
+        ls.set(CAT_KEY, { at: Date.now(), items: res.products, site: res.site || {}, landing: res.landing || {} });
+        // Landing page opened before this browser had its text: draw it now, or go to the product page if it is off
+        if (VIEW === 'lp' && !LPD) {
+          var lpId = QS.get('id') || '', got = (res.landing || {})[lpId];
+          if (!got) { var lpP = real.filter(function (x) { return x.id === lpId || x.checkoutId === lpId; })[0]; if (lpP) got = (res.landing || {})[lpP.checkoutId]; }
+          var lk = 'bk-lp-reload-' + lpId, tried = false; try { tried = !!sessionStorage.getItem(lk); sessionStorage.setItem(lk, '1'); } catch (e) {}
+          if (got && !tried) return location.reload();
+          if (!got) return location.replace('./?view=product&id=' + encodeURIComponent(lpId));
+        }
         // Something changed in the dashboard since this browser last looked: draw the page again once
         if (fresh !== old) { var k = 'bk-cat-reload'; try { if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); location.reload(); } } catch (e) {} }
       }).catch(function () {});
@@ -502,10 +511,25 @@
       document.title = pp.name + ' – ' + (W.brand || 'Bakaina');
     }
   }
+  // ---- Landing page (one product, for ads): ./?view=lp&id=<product> ----
+  var LPP = null, LPD = null;
+  if (VIEW === 'lp') {
+    var lpq = QS.get('id') || '';
+    LPP = real.filter(function (x) { return x.id === lpq || x.checkoutId === lpq; })[0] || null;
+    LPD = LPP ? (LAND[LPP.checkoutId] || LAND[LPP.id] || null) : null;
+    if (LPD && !LPD.enabled) LPD = null;
+  }
+  var IS_LP = !!(LPP && LPD);
+  function lpVideo(u) {
+    var m = String(u || '').match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{6,20})/);
+    if (m) return 'https://www.youtube.com/embed/' + m[1] + '?rel=0';
+    if (/facebook\.com|fb\.watch/.test(u)) return 'https://www.facebook.com/plugins/video.php?href=' + encodeURIComponent(u) + '&show_text=false';
+    return '';
+  }
   // ---- Checkout (cart, or one product from Buy Now) ----
   var DISTRICTS = ['বাগেরহাট','বান্দরবান','বরগুনা','বরিশাল','ভোলা','বগুড়া','ব্রাহ্মণবাড়িয়া','চাঁদপুর','চাঁপাইনবাবগঞ্জ','চট্টগ্রাম','চুয়াডাঙ্গা','কুমিল্লা','কক্সবাজার','ঢাকা','দিনাজপুর','ফরিদপুর','ফেনী','গাইবান্ধা','গাজীপুর','গোপালগঞ্জ','হবিগঞ্জ','জামালপুর','যশোর','ঝালকাঠি','ঝিনাইদহ','জয়পুরহাট','খাগড়াছড়ি','খুলনা','কিশোরগঞ্জ','কুড়িগ্রাম','কুষ্টিয়া','লক্ষ্মীপুর','লালমনিরহাট','মাদারীপুর','মাগুরা','মানিকগঞ্জ','মেহেরপুর','মৌলভীবাজার','মুন্সিগঞ্জ','ময়মনসিংহ','নওগাঁ','নড়াইল','নারায়ণগঞ্জ','নরসিংদী','নাটোর','নেত্রকোনা','নীলফামারী','নোয়াখালী','পাবনা','পঞ্চগড়','পটুয়াখালী','পিরোজপুর','রাজবাড়ী','রাজশাহী','রাঙ্গামাটি','রংপুর','সাতক্ষীরা','শরীয়তপুর','শেরপুর','সিরাজগঞ্জ','সুনামগঞ্জ','সিলেট','টাঙ্গাইল','ঠাকুরগাঁও'];
   function coItems() {
-    var pidQ = QS.get('product');
+    var pidQ = QS.get('product') || (IS_LP ? LPP.checkoutId : '');
     if (pidQ) { var p = real.filter(function (x) { return x.checkoutId === pidQ || x.id === pidQ; })[0]; var q = Math.max(1, Math.min(10, parseInt(QS.get('qty'), 10) || 1)); return p ? [{ p: p, qty: q }] : []; }
     return cart.map(function (x) { return { p: byId(x.id), qty: x.qty }; }).filter(function (x) { return x.p; });
   }
@@ -514,10 +538,10 @@
     items.forEach(function (it) { var st = it.p.price * it.qty; sub += st; if ((qd.products || []).indexOf(it.p.checkoutId) > -1 && qd.percent > 0 && it.qty >= qd.minQty) disc += Math.round(st * qd.percent / 100); });
     return { sub: sub, disc: disc, total: sub - disc };
   }
-  if (VIEW === 'checkout') {
+  if (VIEW === 'checkout' || IS_LP) {
     var CO = coItems(), CT = coTotals(CO), saved = ls.get('bk-cust', {}), PN = W.payNumbers || {};
     if (!CO.length) main = '<section class="sec"><div class="wrap cp-empty">' + icon('cart') + '<p>Your cart is empty.</p><a class="btn btn-brand" href="./?view=list">Start shopping</a></div></section>';
-    else main = '<section class="sec co"><div class="wrap"><p class="crumb"><a href="./">Home</a> / <a href="./?view=cart">Cart</a> / Checkout</p><h1>Checkout</h1>' +
+    else main = (IS_LP ? '<section class="sec co lp-co" id="lp-order"><div class="wrap">' + lpOfferHead(CO) : '<section class="sec co"><div class="wrap"><p class="crumb"><a href="./">Home</a> / <a href="./?view=cart">Cart</a> / Checkout</p><h1>Checkout</h1>') +
       '<form class="co-grid" data-co novalidate><div class="co-main">' +
         '<fieldset class="co-box"><legend><span class="co-n">1</span>Your details</legend>' +
           '<div class="acc-field"><label for="co-name">Full name</label><input id="co-name" name="name" autocomplete="name" maxlength="60" required value="' + esc(saved.name || '') + '"></div>' +
@@ -550,10 +574,56 @@
         '<div class="co-row co-total"><span>Total</span><span>' + money(CT.total) + '</span></div>' +
         '<div class="co-row co-due" data-due-row><span data-due-label>Pay on delivery</span><span data-due>' + money(CT.total) + '</span></div>' +
         '<p class="acc-err" role="alert" data-co-err hidden></p>' +
-        '<button class="btn btn-accent co-submit" type="submit">Place order</button>' +
+        '<button class="btn btn-accent co-submit" type="submit">' + (IS_LP ? esc(LPD.cta || 'অর্ডার কনফার্ম করুন') : 'Place order') + '</button>' +
         '<p class="acc-fine">By placing the order you agree to our <a href="refund.html">return policy</a>. Questions? <a href="' + HELP + '" target="_blank" rel="noopener">WhatsApp us</a>.</p>' +
       '</aside></form></div></section>';
-    document.title = 'Checkout – ' + (W.brand || 'Bakaina');
+    if (IS_LP) main = lpTop() + main + lpBottom();
+    else document.title = 'Checkout – ' + (W.brand || 'Bakaina');
+  }
+  function lpOfferHead(CO) {
+    var q = CO[0].qty, base = './?view=lp&id=' + encodeURIComponent(QS.get('id') || LPP.id) + '&qty=';
+    return '<div class="lp-offer"><h2>' + esc(LPD.offerTitle || 'আজই অর্ডার করুন') + '</h2>' + (LPD.offerNote ? '<p>' + esc(LPD.offerNote) + '</p>' : '') +
+      (LPD.urgency ? '<p class="lp-urg">' + icon('box') + esc(LPD.urgency) + '</p>' : '') +
+      '<div class="lp-qty" role="group" aria-label="পরিমাণ"><span>পরিমাণ:</span>' + [1, 2, 3].map(function (n) {
+        return '<a href="' + base + n + '#lp-order"' + (n === q ? ' aria-current="true"' : '') + '>' + n + 'টি · ' + money(coTotals([{ p: CO[0].p, qty: n }]).total) + '</a>';
+      }).join('') + '</div></div>';
+  }
+  function lpTop() {
+    var p = LPP, d = LPD, hero = d.heroImg || p.image, vid = lpVideo(d.video);
+    var gal = (d.gallery && d.gallery.length ? d.gallery : (p.images || [p.image])).filter(Boolean).slice(0, 6);
+    var cta = '<a class="btn btn-accent lp-cta" href="#lp-order">' + icon('cart') + esc(d.cta || 'এখনই অর্ডার করুন') + '</a>';
+    var price = '<p class="lp-price"><strong>' + money(p.price) + '</strong>' + (p.oldPrice > p.price ? ' <s>' + money(p.oldPrice) + '</s> <span>' + Math.round((p.oldPrice - p.price) / p.oldPrice * 100) + '% ছাড়</span>' : '') + '</p>';
+    // Benefits/how-to: from the dashboard, else the built-in product text (as on the product page)
+    var bsrc = (W.shopProducts || []).filter(function (x) { return x.id === p.id; })[0] || {}, plain = function (arr) { return (arr || []).map(function (x) { return String(Array.isArray(x) ? (x[1] || x[0]) : x).replace(/<[^>]*>/g, ''); }); };
+    var benefits = (p.benefits && p.benefits.length ? p.benefits : p.id === 'belt' ? (W.stats || []).map(function (x) { return (x.value_en || x.value) + ' ' + (x.label_en || x.label); }) : plain(bsrc.benefits)).filter(Boolean);
+    var how = (p.howTo && p.howTo.length ? p.howTo : plain(bsrc.howTo)).filter(Boolean);
+    var lsec = function (cls, title, body) { return '<section class="lp-sec ' + cls + '"><div class="wrap lp-narrow">' + (title ? '<h2>' + esc(title) + '</h2>' : '') + body + '</div></section>'; };
+    document.title = (d.headline || p.name) + ' – ' + (W.brand || 'Bakaina');
+    return '<section class="lp-hero"><div class="wrap lp-hero-grid"><div class="lp-copy">' +
+        (d.badge ? '<span class="lp-badge">' + esc(d.badge) + '</span>' : '') +
+        '<h1>' + esc(d.headline) + '</h1>' + (d.subline ? '<p class="lp-sub">' + esc(d.subline) + '</p>' : '') + price + cta +
+        '<ul class="lp-trust"><li>' + icon('truck') + 'সারাদেশে ফ্রি ডেলিভারি</li><li>' + icon('cash') + 'পণ্য হাতে পেয়ে টাকা</li><li>' + icon('box') + 'দেখে তারপর পেমেন্ট</li></ul></div>' +
+        '<div class="lp-pic">' + (p.off ? '<span class="pbadge sale">-' + p.off + '%</span>' : '') + '<img src="' + esc(hero) + '" alt="' + esc(p.name) + '" width="600" height="600"></div></div></section>' +
+      (vid ? lsec('lp-video', '', '<div class="lp-frame"><iframe src="' + esc(vid) + '" title="' + esc(p.name) + ' video" loading="lazy" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>') : '') +
+      (d.problems && d.problems.length ? lsec('lp-prob', d.problemTitle || 'এই সমস্যাগুলো কি আপনার আছে?', '<ul class="lp-x">' + d.problems.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>') : '') +
+      (d.solutionText || gal.length > 1 ? lsec('lp-sol', d.solutionTitle || ('সমাধান: ' + p.name), (d.solutionText ? '<p class="lp-text">' + esc(d.solutionText) + '</p>' : '') +
+        (gal.length > 1 ? '<div class="lp-gal">' + gal.map(function (g) { return '<img src="' + esc(g) + '" alt="" loading="lazy" width="300" height="300">'; }).join('') + '</div>' : '')) : '') +
+      (benefits.length ? lsec('lp-ben', 'কেন এটা আপনার জন্য', '<ul class="lp-ok">' + benefits.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' + cta) : '') +
+      (how.length ? lsec('lp-how', 'কীভাবে ব্যবহার করবেন', '<ol class="lp-steps">' + how.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol>') : '') +
+      ((d.reviews && d.reviews.length) || (d.reviewImgs && d.reviewImgs.length) ? lsec('lp-rev', 'ক্রেতারা যা বলছেন',
+        (d.reviews.length ? '<div class="lp-revs">' + d.reviews.map(function (r) { return '<blockquote><p class="stars" aria-hidden="true">★★★★★</p><p>' + esc(r.text) + '</p>' + (r.name ? '<footer>— ' + esc(r.name) + '</footer>' : '') + '</blockquote>'; }).join('') + '</div>' : '') +
+        (d.reviewImgs && d.reviewImgs.length ? '<div class="lp-shots">' + d.reviewImgs.map(function (g) { return '<img src="' + esc(g) + '" alt="ক্রেতার রিভিউ" loading="lazy">'; }).join('') + '</div>' : '')) : '') +
+      (d.guarantees && d.guarantees.length ? lsec('lp-guar', '', '<ul class="lp-g">' + d.guarantees.map(function (x) { return '<li>' + icon('box') + esc(x) + '</li>'; }).join('') + '</ul>') : '');
+  }
+  function lpBottom() {
+    var d = LPD;
+    return (d.faq && d.faq.length ? '<section class="lp-sec lp-faq"><div class="wrap lp-narrow"><h2>সাধারণ প্রশ্ন</h2>' + d.faq.map(function (f) { return '<details><summary>' + esc(f.q) + '</summary><p>' + esc(f.a) + '</p></details>'; }).join('') + '</div></section>' : '') +
+      '<div class="lp-bar" data-lp-bar><span><strong>' + money(LPP.price) + '</strong>' + (LPP.oldPrice > LPP.price ? ' <s>' + money(LPP.oldPrice) + '</s>' : '') + '</span><a class="btn btn-accent" href="#lp-order">' + esc(d.cta || 'এখনই অর্ডার করুন') + '</a></div>';
+  }
+  if (VIEW === 'lp' && !IS_LP) {
+    // Text not in this browser yet (first visit): wait for the catalog, which reloads or sends to the product page
+    main = '<section class="sec"><div class="wrap cp-empty">' + icon('box') + '<p>লোড হচ্ছে…</p></div></section>';
+    if (!W.appsScriptUrl) location.replace('./?view=product&id=' + encodeURIComponent(QS.get('id') || ''));
   }
   // ---- Thank-you page (after an order) ----
   if (VIEW === 'thanks') {
@@ -695,6 +765,12 @@
     fbq('init', W.pixelId); fbq('track', 'PageView');
   }
   // Product page: photos, quantity, add to cart with quantity
+  if (IS_LP) {
+    if (window.fbq) fbq('track', 'ViewContent', { content_ids: [LPP.checkoutId], content_name: LPP.name, content_type: 'product', value: LPP.price, currency: 'BDT' });
+    // Sticky order bar: hidden while the order form is on screen
+    var lpBar = $('[data-lp-bar]'), lpForm = $('#lp-order');
+    if (lpBar && lpForm && 'IntersectionObserver' in window) new IntersectionObserver(function (en) { lpBar.classList.toggle('off', en[0].isIntersecting); }, { threshold: 0.15 }).observe(lpForm);
+  }
   if (VIEW === 'product' && byId(QS.get('id'))) {
     var PP = byId(QS.get('id')), pq = 1;
     remember(PP.id);
@@ -717,7 +793,7 @@
     });
   }
   // Checkout behaviour: area → district, payment → wallet steps, abandoned-cart draft, place order
-  if (VIEW === 'checkout' && $('[data-co]')) (function () {
+  if ((VIEW === 'checkout' || IS_LP) && $('[data-co]')) (function () {
     var f = $('[data-co]'), started = Date.now(), PNs = W.payNumbers || {}, acct = null, AUTH = null;
     // Logged-in customer: fill empty fields from the account and link the order to it
     if (window.FIREBASE_CONFIG) import('./auth.js?v=20261130a').then(function (m) { AUTH = m; return m.getCustomer(); }).then(function (c) {
@@ -780,7 +856,7 @@
             sessionStorage.setItem('lastOrder', JSON.stringify({ id: res.orderId, productId: payload.items.map(function (x) { return x.productId; }).join(','), name: CO.map(function (it) { return it.p.name; }).join(', '), items: CO.map(function (it) { return { name: it.p.name, qty: it.qty, price: it.p.price, image: it.p.image }; }), qty: CO.reduce(function (s, x) { return s + x.qty; }, 0), total: res.total, discount: res.discount || 0, advance: res.advance, due: res.due, area: area, payment: pay }));
             sessionStorage.removeItem('checkoutRequestId');
           } catch (x) {}
-          if (!QS.get('product')) { cart = []; ls.set('bk-cart', cart); }
+          if (!QS.get('product') && !IS_LP) { cart = []; ls.set('bk-cart', cart); }
           var next = function () { location.href = './?view=thanks&id=' + encodeURIComponent(res.orderId) + '&value=' + encodeURIComponent(res.total); };
           if (acct && AUTH) {
             var copy = AUTH.saveOrderCopy({ orderId: res.orderId, total: res.total, payment: pay, items: CO.map(function (it) { return { name: it.p.name, qty: it.qty, price: it.p.price }; }) });

@@ -105,6 +105,8 @@ function doPost(e) {
       case 'uploadImage':      requireToken_(body); return json_(uploadImage_(body));
       case 'adminSite':        requireToken_(body); return json_({ ok: true, site: readSite_() });
       case 'saveSite':         requireToken_(body); return json_(saveSite_(body));
+      case 'adminLanding':     requireToken_(body); return json_({ ok: true, landing: readLandings_(false) });
+      case 'saveLanding':      requireToken_(body); return json_(saveLanding_(body));
       case 'logout':       CacheService.getScriptCache().remove('tok_' + body.token); return json_({ ok: true });
       default:             return json_({ ok: false, error: 'Unknown action' });
     }
@@ -117,7 +119,7 @@ function doPost(e) {
 
 // Health check: open the /exec URL in a browser to see this
 // Shown when you open the /exec URL in a browser: tells you which code is deployed
-const CODE_VERSION = '2026-12-04 site-editor';
+const CODE_VERSION = '2026-12-13 landing-pages';
 function doGet() {
   return json_({ ok: true, service: 'orders', version: CODE_VERSION, time: now_() });
 }
@@ -805,10 +807,10 @@ function productMap_() {
 function getProducts_() {
   const cache = CacheService.getScriptCache();
   const hit = cache.get('products_public');
-  if (hit) return { ok: true, products: JSON.parse(hit) };
+  if (hit) return { ok: true, products: JSON.parse(hit), site: readSite_(), landing: readLandings_(true) };
   const products = readProducts_().map(p => { const o = Object.assign({}, p); delete o.supplier; delete o.updatedAt; return o; });
   try { cache.put('products_public', JSON.stringify(products), 300); } catch (e) {}
-  return { ok: true, products: products, site: readSite_() };
+  return { ok: true, products: products, site: readSite_(), landing: readLandings_(true) };
 }
 function saveProduct_(b) {
   const p = b.product || {};
@@ -917,10 +919,86 @@ function saveSite_(b) {
   return { ok: true, site: out };
 }
 
+/* ==========================================================================
+   Landing pages (Dashboard → পণ্য → 🚀 Landing): one sales page per product
+   for Facebook ads, built from the product + these fields. Sheet "Landing":
+   id | data (JSON) | updatedAt. Empty fields = that part is not shown.
+   ========================================================================== */
+const LANDING_SHEET = 'Landing';
+const LANDING_HEADERS = ['id', 'data', 'updatedAt'];
+function getLandingSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(LANDING_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(LANDING_SHEET);
+    sheet.getRange(1, 1, 1, LANDING_HEADERS.length).setValues([LANDING_HEADERS]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    sheet.getRange(1, 1, sheet.getMaxRows(), LANDING_HEADERS.length).setNumberFormat('@');
+  }
+  return sheet;
+}
+// publicOnly: only switched-on pages (for the website); cached 5 min, cleared on save
+function readLandings_(publicOnly) {
+  const cache = CacheService.getScriptCache();
+  if (publicOnly) { const hit = cache.get('landing_public'); if (hit) return JSON.parse(hit); }
+  const out = {};
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(LANDING_SHEET);
+  if (sheet && sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getValues().forEach(r => {
+      const id = String(r[0] || ''); if (!id) return;
+      let d = null; try { d = JSON.parse(String(r[1] || '{}')); } catch (e) { d = null; }
+      if (d && (!publicOnly || d.enabled)) out[id] = d;
+    });
+  }
+  if (publicOnly) { try { cache.put('landing_public', JSON.stringify(out), 300); } catch (e) {} }
+  return out;
+}
+function videoUrl_(v) {
+  const u = String(v || '').trim().slice(0, 300);
+  return /^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be|facebook\.com|fb\.watch)\/[^\s"'<>]+$/.test(u) ? u : '';
+}
+function saveLanding_(b) {
+  const id = String(b.id || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40);
+  if (id.length < 2) throw userError_('পণ্য বেছে নিন।');
+  const l = b.landing || {};
+  const lines = (v, n, len) => (Array.isArray(v) ? v : String(v || '').split(/\r?\n/)).map(x => clean_(x, len)).filter(Boolean).slice(0, n);
+  const imgs = v => (Array.isArray(v) ? v : []).map(siteUrl_).filter(Boolean).slice(0, 8);
+  const d = {
+    enabled: l.enabled === true,
+    badge: clean_(l.badge, 40), headline: clean_(l.headline, 120), subline: clean_(l.subline, 220),
+    heroImg: siteUrl_(l.heroImg), video: videoUrl_(l.video),
+    problemTitle: clean_(l.problemTitle, 100), problems: lines(l.problems, 6, 160),
+    solutionTitle: clean_(l.solutionTitle, 100), solutionText: clean_(l.solutionText, 1200),
+    gallery: imgs(l.gallery),
+    offerTitle: clean_(l.offerTitle, 100), offerNote: clean_(l.offerNote, 200), urgency: clean_(l.urgency, 120),
+    reviews: (Array.isArray(l.reviews) ? l.reviews : []).slice(0, 6).map(r => ({ name: clean_(r.name, 40), text: clean_(r.text, 300) })).filter(r => r.text),
+    reviewImgs: imgs(l.reviewImgs),
+    guarantees: lines(l.guarantees, 4, 120),
+    faq: (Array.isArray(l.faq) ? l.faq : []).slice(0, 8).map(f => ({ q: clean_(f.q, 160), a: clean_(f.a, 600) })).filter(f => f.q && f.a),
+    cta: clean_(l.cta, 30),
+  };
+  if (d.enabled && !d.headline) throw userError_('Landing page চালু করতে বড় শিরোনাম দিন।');
+  const json = JSON.stringify(d);
+  if (json.length > 45000) throw userError_('লেখা অনেক বড় হয়ে গেছে, একটু ছোট করুন।');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw userError_('সার্ভার ব্যস্ত, আবার চেষ্টা করুন।');
+  try {
+    const sheet = getLandingSheet_();
+    const at = findIn_(sheet, LANDING_HEADERS, 'id', id);
+    const row = [id, json, now_()];
+    if (at) sheet.getRange(at, 1, 1, row.length).setValues([row]);
+    else sheet.appendRow(row);
+    SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  CacheService.getScriptCache().removeAll(['landing_public', 'products_public']);
+  return { ok: true, id: id, landing: d };
+}
+
 function setup() {
   getSheet_();
   getProductSheet_();
   getSiteSheet_();
+  getLandingSheet_();
   getReviewSheet_();
   getDraftSheet_();
   getSubscriberSheet_();

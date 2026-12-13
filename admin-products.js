@@ -57,7 +57,7 @@
           '<td><input class="pm-num" type="number" min="0" step="1" inputmode="numeric" data-f="oldPrice" value="' + esc(f.oldPrice || '') + '" aria-label="আগের দাম"></td>' +
           '<td><input type="checkbox" data-f="inStock"' + (f.inStock ? ' checked' : '') + ' aria-label="স্টকে আছে"></td>' +
           '<td><input type="checkbox" data-f="visible"' + (f.visible ? ' checked' : '') + ' aria-label="ওয়েবসাইটে দেখাবে"></td>' +
-          '<td class="pm-act"><button class="btn sm" type="button" data-pm-save="' + i + '">সেভ</button> <button class="btn sm outline" type="button" data-pm-edit="' + i + '">এডিট</button></td></tr>';
+          '<td class="pm-act"><button class="btn sm" type="button" data-pm-save="' + i + '">সেভ</button> <button class="btn sm outline" type="button" data-pm-edit="' + i + '">এডিট</button>' + (window.BKLanding ? ' <button class="btn sm outline" type="button" data-pm-lp="' + i + '">🚀 Landing</button>' : '') + '</td></tr>';
       }).join('') + '</tbody></table></div><p class="form-error" data-pm-err hidden></p>';
   }
 
@@ -130,6 +130,7 @@
       else if (t.closest('[data-pm-new]')) form({ id: '', name: '', brand: '', category: '', price: '', oldPrice: 0, inStock: true, visible: true, images: [], blurb: '', description: '', benefits: [], howTo: [], tags: ['new'], supplier: '', sort: rows.length + 1 }, true);
       else if (t.closest('[data-pm-edit]')) form(full(rows[Number(t.closest('[data-pm-edit]').getAttribute('data-pm-edit'))]), false);
       else if (t.closest('[data-pm-cancel]')) list();
+      else if (t.closest('[data-pm-lp]')) window.BKLanding.open(root, full(rows[Number(t.closest('[data-pm-lp]').getAttribute('data-pm-lp'))]), list);
       else if (t.closest('[data-pm-del]')) { editing.p.images.splice(Number(t.closest('[data-pm-del]').getAttribute('data-pm-del')), 1); drawImgs(); }
       else if (t.closest('[data-pm-first]')) { var i = Number(t.closest('[data-pm-first]').getAttribute('data-pm-first')); editing.p.images.unshift(editing.p.images.splice(i, 1)[0]); drawImgs(); }
       else if (t.closest('[data-pm-save]')) {

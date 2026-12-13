@@ -678,3 +678,16 @@ body.admin .stat, body.admin .filters, body.admin .act, body.admin .orders tr, .
 /* Tabs scroll sideways on phones instead of running off the screen */
 .admin-tabs { overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
 .admin-tabs button { flex: none; white-space: nowrap; }
+
+/* ---------- Dashboard → পণ্য → 🚀 Landing ---------- */
+.lpa-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.lpa-head h3 { margin: 0 0 4px; }
+.lpa-on { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; padding: 12px 14px; background: #F1F5FB; border-radius: 12px; }
+.lpa-on input { width: 20px; height: 20px; }
+.lpa-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 14px; border: 1px dashed #02326C; border-radius: 12px; }
+.lpa-link code { background: #fff; padding: 4px 8px; border-radius: 6px; font-size: 13px; word-break: break-all; }
+.lpa-imgs { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.lpa-imgs figure { position: relative; margin: 0; }
+.lpa-imgs img { width: 84px; height: 84px; object-fit: cover; border-radius: 10px; border: 1px solid #E3EAF4; display: block; }
+.lpa-imgs figure button { position: absolute; top: -6px; right: -6px; width: 24px; height: 24px; border-radius: 999px; border: 0; background: #B3261E; color: #fff; cursor: pointer; }
+.lpa .field small.hint { display: block; }
